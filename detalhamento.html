@@ -25,7 +25,7 @@ body{min-height:100vh;background:var(--bg);color:var(--txt);font-family:'Montser
 .wrap{max-width:720px;margin:0 auto;padding:16px 14px 0;}
 .hero{padding:18px 4px 14px;display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;}
 .hero h1{font-family:'Montserrat',sans-serif;font-size:19px;font-weight:800;color:var(--txt);}
-select#mes-select{background:var(--card);border:1px solid var(--border);border-radius:8px;color:var(--txt);
+select#mes-select,select#motorista-select{background:var(--card);border:1px solid var(--border);border-radius:8px;color:var(--txt);
   font-family:'Montserrat',sans-serif;font-size:12px;padding:8px 10px;}
 
 .kpi-row{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:16px;}
@@ -54,7 +54,10 @@ select#mes-select{background:var(--card);border:1px solid var(--border);border-r
 <div class="wrap">
   <div class="hero">
     <h1><i class="ti ti-report-money" style="color:var(--gold)"></i> Detalhamento</h1>
-    <select id="mes-select" onchange="carregarDetalhamento()"></select>
+    <div style="display:flex;gap:8px;flex-wrap:wrap">
+      <select id="motorista-select" onchange="selecionarMotorista(this.value)" style="display:none"></select>
+      <select id="mes-select" onchange="carregarDetalhamento()"></select>
+    </div>
   </div>
 
   <div id="loading" class="loading">
@@ -136,6 +139,13 @@ function popularMeses(){
   sel.innerHTML = html;
 }
 
+// Gestor recebe o detalhamento de TODOS os motoristas ativos (dados.motoristas,
+// array) em vez de um só (dados.motorista) — o motorista comum só tem o
+// segundo formato. Guardamos a lista pra trocar de motorista no seletor
+// sem precisar buscar de novo na API.
+var motoristasCache_ = null;
+var motoristaSelecionado_ = null;
+
 async function carregarDetalhamento(){
   var mes = document.getElementById('mes-select').value;
   document.getElementById('loading').style.display = 'flex';
@@ -147,12 +157,43 @@ async function carregarDetalhamento(){
       throw new Error(j.error || 'Falha ao buscar detalhamento');
     }
     var dados = await r.json();
-    renderDetalhamento_(dados.motorista);
+    if(Array.isArray(dados.motoristas)){
+      motoristasCache_ = dados.motoristas.slice().sort(function(a,b){ return (a.nome||'').localeCompare(b.nome||''); });
+      popularSeletorMotoristas_();
+      var escolhido = motoristasCache_.find(function(m){ return m.motoristaId===motoristaSelecionado_; }) || motoristasCache_[0];
+      if(!escolhido){
+        document.getElementById('loading').style.display = 'none';
+        document.getElementById('conteudo').style.display = 'block';
+        document.getElementById('kpi-diaria').textContent = '—';
+        document.getElementById('kpi-comissao').textContent = '—';
+        document.getElementById('lista-detalhamento').innerHTML = '<div class="empty-state">Nenhum motorista ativo cadastrado.</div>';
+        return;
+      }
+      motoristaSelecionado_ = escolhido.motoristaId;
+      document.getElementById('motorista-select').value = motoristaSelecionado_;
+      renderDetalhamento_(escolhido);
+    }else{
+      motoristasCache_ = null;
+      document.getElementById('motorista-select').style.display = 'none';
+      renderDetalhamento_(dados.motorista);
+    }
   }catch(e){
     document.getElementById('loading').innerHTML =
       '<i class="ti ti-wifi-off" style="font-size:24px;display:block;margin-bottom:8px"></i>' + (e.message||'Sem conexão') + '<br>' +
       '<button onclick="carregarDetalhamento()" style="margin-top:12px;padding:8px 16px;border-radius:8px;border:1px solid var(--red);background:transparent;color:var(--red);cursor:pointer;font-family:inherit">Tentar novamente</button>';
   }
+}
+
+function popularSeletorMotoristas_(){
+  var sel = document.getElementById('motorista-select');
+  sel.style.display = '';
+  sel.innerHTML = motoristasCache_.map(function(m){ return '<option value="'+m.motoristaId+'">'+e(m.nome)+'</option>'; }).join('');
+}
+
+function selecionarMotorista(id){
+  motoristaSelecionado_ = id;
+  var m = motoristasCache_ && motoristasCache_.find(function(x){ return x.motoristaId===id; });
+  if(m) renderDetalhamento_(m);
 }
 
 function renderDetalhamento_(m){
