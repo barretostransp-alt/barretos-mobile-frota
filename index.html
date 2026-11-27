@@ -76,6 +76,8 @@ body.sidebar-open #overlay{display:block;}
 .login-btn{width:100%;margin-top:6px;padding:11px;background:var(--gold);color:#111;border:none;border-radius:8px;font-weight:700;font-size:13px;font-family:'Montserrat',sans-serif;cursor:pointer;}
 .login-btn:disabled{opacity:.5;cursor:not-allowed;}
 .login-err{color:var(--red);font-size:11.5px;margin-top:10px;min-height:14px;text-align:center;}
+
+#troca-senha-overlay{position:fixed;inset:0;background:rgba(0,0,0,.75);z-index:1060;display:none;align-items:center;justify-content:center;padding:20px;}
 </style>
 </head>
 <body>
@@ -88,6 +90,19 @@ body.sidebar-open #overlay{display:block;}
     <div class="login-field"><label>Senha</label><input id="lg-senha" type="password" autocomplete="current-password"></div>
     <button class="login-btn" id="btn-login" onclick="fazerLogin()">Entrar</button>
     <div class="login-err" id="lg-err"></div>
+  </div>
+</div>
+
+<!-- TROCA DE SENHA OBRIGATÓRIA (senha temporária/padrão) -->
+<div id="troca-senha-overlay">
+  <div class="login-box">
+    <div style="font-size:15px;font-weight:800;margin-bottom:6px;color:var(--txt)">Defina uma nova senha</div>
+    <div class="login-sub" style="margin-bottom:16px;text-align:left">Por segurança, antes de continuar você precisa trocar a senha temporária por uma só sua.</div>
+    <div class="login-field"><label>Nova senha</label><input type="password" id="ts-senha" placeholder="Mínimo 8 caracteres"></div>
+    <div class="login-field"><label>Confirmar nova senha</label><input type="password" id="ts-senha2" placeholder="Repita a senha"></div>
+    <div class="login-err" id="ts-msg"></div>
+    <button class="login-btn" id="ts-btn" onclick="salvarTrocaSenhaObrigatoria()">Salvar e continuar</button>
+    <button onclick="logout()" style="width:100%;background:none;border:none;color:var(--txt-dim);padding:10px;font-size:12px;cursor:pointer;margin-top:4px;font-family:inherit">Sair</button>
   </div>
 </div>
 
@@ -222,8 +237,43 @@ function logout(){
   executarLogout_();
 }
 function executarLogout_(){
-  ['mf_auth_token','mf_auth_refresh','mf_login','mf_perfil','mf_motorista_id'].forEach(function(k){ localStorage.removeItem(k); });
+  ['mf_auth_token','mf_auth_refresh','mf_login','mf_perfil','mf_motorista_id','mf_deve_trocar_senha'].forEach(function(k){ localStorage.removeItem(k); });
   location.reload();
+}
+
+/* ── Troca de senha obrigatória (senha temporária/padrão) ──
+   Aparece por cima de tudo assim que o login termina, se a conta ainda
+   estiver marcada como "precisa trocar a senha" (mesmo esquema do
+   shell.html principal). Só desaparece depois que a pessoa define uma
+   senha nova de verdade. */
+async function salvarTrocaSenhaObrigatoria(){
+  var senha  = document.getElementById('ts-senha').value;
+  var senha2 = document.getElementById('ts-senha2').value;
+  var msg    = document.getElementById('ts-msg');
+  msg.textContent = '';
+  if(!senha || senha.length < 8){ msg.textContent = 'A senha precisa ter pelo menos 8 caracteres.'; return; }
+  if(senha !== senha2){ msg.textContent = 'As senhas não conferem.'; return; }
+  var btn = document.getElementById('ts-btn');
+  btn.disabled = true; btn.textContent = 'Salvando…';
+  try{
+    var res = await fetch(SUPABASE_URL + '/auth/v1/user', {
+      method: 'PUT',
+      headers: { 'Content-Type':'application/json', apikey: SUPABASE_ANON_KEY, Authorization: 'Bearer ' + getAuthToken() },
+      body: JSON.stringify({ password: senha }),
+    });
+    if(!res.ok){
+      var j = await res.json().catch(function(){ return {}; });
+      msg.textContent = j.msg || j.error_description || 'Erro ao trocar a senha.';
+      btn.disabled = false; btn.textContent = 'Salvar e continuar';
+      return;
+    }
+    await apiFetch(API_BASE + '/usuarios/me/senha-trocada', { method: 'PUT' }).catch(function(){});
+    localStorage.removeItem('mf_deve_trocar_senha');
+    document.getElementById('troca-senha-overlay').style.display = 'none';
+  }catch(e){
+    msg.textContent = 'Erro de conexão.';
+    btn.disabled = false; btn.textContent = 'Salvar e continuar';
+  }
 }
 
 async function fazerLogin(){
@@ -252,13 +302,16 @@ async function fazerLogin(){
     // ler a propria linha) - guarda pra esconder o menu de Detalhamento
     // de quem nao e gestor (dado financeiro sensivel, so gestor ve).
     try{
-      var prRes = await fetch(SUPABASE_URL + '/rest/v1/usuarios?select=perfil,motorista_id&auth_user_id=eq.' + j.user.id, {
+      var prRes = await fetch(SUPABASE_URL + '/rest/v1/usuarios?select=perfil,motorista_id,deve_trocar_senha&auth_user_id=eq.' + j.user.id, {
         headers: { apikey: SUPABASE_ANON_KEY, Authorization: 'Bearer ' + j.access_token },
       });
       var prLinhas = await prRes.json();
       localStorage.setItem('mf_perfil', (Array.isArray(prLinhas) && prLinhas[0] && prLinhas[0].perfil) || '');
       localStorage.setItem('mf_motorista_id', (Array.isArray(prLinhas) && prLinhas[0] && prLinhas[0].motorista_id) || '');
-    }catch(e){ localStorage.setItem('mf_perfil', ''); localStorage.setItem('mf_motorista_id', ''); }
+      // Senha temporária (ex: a padrão dada na criação da conta) — o app
+      // força a troca antes de liberar o resto do sistema (ver iniciarApp).
+      localStorage.setItem('mf_deve_trocar_senha', (Array.isArray(prLinhas) && prLinhas[0] && prLinhas[0].deve_trocar_senha) ? '1' : '');
+    }catch(e){ localStorage.setItem('mf_perfil', ''); localStorage.setItem('mf_motorista_id', ''); localStorage.setItem('mf_deve_trocar_senha', ''); }
     iniciarApp();
   }catch(e){
     erroEl.textContent = 'Erro de conexão. Tente novamente.';
@@ -279,6 +332,9 @@ function iniciarApp(){
   var perfilAtual = localStorage.getItem('mf_perfil') || '';
   var navDet = document.getElementById('sb-detalhamento');
   if(navDet && perfilAtual === 'colaborador') navDet.style.display = 'none';
+  if(localStorage.getItem('mf_deve_trocar_senha') === '1'){
+    document.getElementById('troca-senha-overlay').style.display = 'flex';
+  }
 }
 
 // ── Notificações Push — mesmo esquema do app mobile principal (chave
